@@ -1,0 +1,35 @@
+/.gradle/
+/build/
+/local.properties
+**/build/
+**/captures/
+.idea/
+.vscode/
+*.iml
+
+# Secrets and keys
+**/ApiConfig.kt
+**/secrets.properties
+app/src/main/assets/secrets.properties
+**/*.keystore
+**/*.jks
+**/*.p12
+**/*.pem
+**/*.key
+**/*.crt
+**/*.der
+**/*.env
+**/.env
+**/.env.*
+
+# Android artifacts
+*.apk
+*.aab
+**/outputs/
+
+# Offline packs
+**/*.mbtiles
+**/*.tmp.mbtiles
+**/*.json
+
+os_map.html
