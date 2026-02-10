@@ -1,4 +1,9 @@
-# iAMap
+# iaMap
+App to browser OS maps.
+
+## Disclaimer
+This app was created solely as exercise in vibe-coding. With exception of these few lines here all the rest is written by codex. I have no idea how it works, but apparently it works.
+To use it you need to create account on OS maps and get your API_KEY. Do not keep maps cached longer than 24h as it seems to be prohibited by the license.
 
 ## Setup Secrets
 
