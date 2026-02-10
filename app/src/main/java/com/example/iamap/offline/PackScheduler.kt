@@ -2,11 +2,13 @@ package com.example.iamap.offline
 
 import android.content.Context
 import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 
 object PackScheduler {
     const val TAG_DOWNLOAD = "pack_download"
+    private const val UNIQUE_QUEUE = "pack_download_queue"
     fun packTag(packId: String) = "pack:$packId"
 
     fun enqueueDownload(
@@ -33,6 +35,9 @@ object PackScheduler {
             .addTag(packTag(packId))
             .build()
 
-        WorkManager.getInstance(context).enqueue(request)
+        // Queue downloads sequentially to avoid multiple simultaneous FGS in background.
+        WorkManager.getInstance(context)
+            .beginUniqueWork(UNIQUE_QUEUE, ExistingWorkPolicy.APPEND, request)
+            .enqueue()
     }
 }

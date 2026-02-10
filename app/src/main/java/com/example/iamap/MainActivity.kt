@@ -25,14 +25,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +52,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -131,7 +139,6 @@ private fun MapScreen(tilePort: Int, packManager: PackManager) {
     var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var lastCamera by remember { mutableStateOf<CameraPosition?>(null) }
     var mapInitialized by remember { mutableStateOf(false) }
-    var downloadStatus by remember { mutableStateOf("Idle") }
     var userLatLng by remember { mutableStateOf<LatLng?>(null) }
     var userBearing by remember { mutableStateOf(0f) }
     var hasLocationPermission by remember { mutableStateOf(false) }
@@ -160,27 +167,10 @@ private fun MapScreen(tilePort: Int, packManager: PackManager) {
     val workByPackId = workInfos?.associateBy { info ->
         info.tags.firstOrNull { it.startsWith("pack:") }?.removePrefix("pack:")
     } ?: emptyMap()
-    val activeDownloads = workInfos?.filter { info ->
-        info.tags.any { it.startsWith("pack:") } &&
-            (info.state == WorkInfo.State.RUNNING || info.state == WorkInfo.State.ENQUEUED)
-    } ?: emptyList()
-    val errorText = activeWork?.outputData?.getString(com.example.iamap.offline.DownloadPackWorker.KEY_ERROR)
-    val progressState = activeWork?.progress?.getString(com.example.iamap.offline.DownloadPackWorker.KEY_PROGRESS_STATE)
-    val progressDone = activeWork?.progress?.getLong(com.example.iamap.offline.DownloadPackWorker.KEY_PROGRESS_DONE, 0L) ?: 0L
-    val progressTotal = activeWork?.progress?.getLong(com.example.iamap.offline.DownloadPackWorker.KEY_PROGRESS_TOTAL, 0L) ?: 0L
+    val queuedPackIds = workByPackId.keys.filterNotNull()
+        .filter { id -> packList.none { it.id == id } }
+    val displayedPackIds = (packList.map { it.id } + queuedPackIds)
 
-    val statusText = when (activeWork?.state) {
-        WorkInfo.State.ENQUEUED -> "Download queued"
-        WorkInfo.State.RUNNING -> {
-            val pct = if (progressTotal > 0L) ((progressDone * 100) / progressTotal) else 0
-            val base = progressState ?: "Working"
-            "$base: $progressDone/$progressTotal ($pct%)"
-        }
-        WorkInfo.State.SUCCEEDED -> "Download complete"
-        WorkInfo.State.FAILED -> "Download failed${if (errorText.isNullOrBlank()) "" else ": $errorText"}"
-        WorkInfo.State.CANCELLED -> "Download cancelled"
-        else -> "Idle"
-    }
 
     LaunchedEffect(Unit) {
         val existing = PackRegistry.list(context)
@@ -370,7 +360,6 @@ private fun MapScreen(tilePort: Int, packManager: PackManager) {
         ) {
             Button(onClick = { showMenu = !showMenu }) { Text("Menu") }
             Spacer(modifier = Modifier.height(8.dp))
-            SelectionContainer { Text(text = statusText, color = Color.White) }
         }
 
         if (showMenu) {
@@ -390,85 +379,86 @@ private fun MapScreen(tilePort: Int, packManager: PackManager) {
                         showMenu = false
                         calibStatus = "Tap your true position on the map"
                     }) { Text("Calibrate location") }
-                    Button(onClick = { showMenu = false }) { Text("Close") }
+                    Spacer(modifier = Modifier.weight(1f))
+                    TextButton(onClick = { showMenu = false }) { Text("×") }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(text = "Calibration: $calibStatus", color = Color.White)
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(text = "Downloaded regions", color = Color.White)
+                Text(text = "Regions", color = Color.White)
                 Spacer(modifier = Modifier.height(8.dp))
-                packList.forEach { pack ->
-                    val work = workByPackId[pack.id]
-                    val isActive = work != null &&
-                        (work.state == WorkInfo.State.RUNNING || work.state == WorkInfo.State.ENQUEUED)
-                    val packDone = work?.progress?.getLong(
-                        com.example.iamap.offline.DownloadPackWorker.KEY_PROGRESS_DONE,
-                        0L
-                    ) ?: 0L
-                    val packTotal = work?.progress?.getLong(
-                        com.example.iamap.offline.DownloadPackWorker.KEY_PROGRESS_TOTAL,
-                        0L
-                    ) ?: 0L
-                    val progress = if (packTotal > 0L) packDone.toFloat() / packTotal.toFloat() else 0f
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            packManager.setActivePackId(pack.id)
-                            applyStylePreserveCamera(mapRef, mapStyleJson(tilePort), lastCamera)
-                        }) { Text(pack.name) }
-                        Text(text = formatSize(PackFiles.packFile(context, pack.id).length()), color = Color.White)
-                        if (isActive) {
-                            Button(onClick = { WorkManager.getInstance(context).cancelAllWorkByTag(PackScheduler.packTag(pack.id)) }) {
-                                Text("Cancel")
-                            }
-                        } else {
-                            Button(onClick = { deleteTarget = pack.id }) { Text("Delete") }
-                        }
-                    }
-                    if (isActive) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        if (packTotal > 0L) {
-                            LinearProgressIndicator(progress = progress)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Downloading: $packDone/$packTotal",
-                                color = Color.White
-                            )
-                        } else {
-                            LinearProgressIndicator()
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(text = "Downloading: preparing...", color = Color.White)
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                }
-
-                if (activeDownloads.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(text = "Active downloads", color = Color.White)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    activeDownloads.forEach { info ->
-                        val packId = info.tags.firstOrNull { it.startsWith("pack:") }?.removePrefix("pack:") ?: "unknown"
-                        val done = info.progress.getLong(
+                LazyColumn {
+                    items(displayedPackIds) { packId ->
+                        val pack = packList.firstOrNull { it.id == packId }
+                        val work = workByPackId[packId]
+                        val packName = pack?.name ?: packId
+                        val isActive = work != null &&
+                            (work.state == WorkInfo.State.RUNNING || work.state == WorkInfo.State.ENQUEUED)
+                        val packDone = work?.progress?.getLong(
                             com.example.iamap.offline.DownloadPackWorker.KEY_PROGRESS_DONE,
                             0L
-                        )
-                        val total = info.progress.getLong(
+                        ) ?: 0L
+                        val packTotal = work?.progress?.getLong(
                             com.example.iamap.offline.DownloadPackWorker.KEY_PROGRESS_TOTAL,
                             0L
-                        )
-                        val progress = if (total > 0L) done.toFloat() / total.toFloat() else 0f
-                        Text(text = "Pack: $packId", color = Color.White)
-                        if (total > 0L) {
-                            LinearProgressIndicator(progress = progress)
-                        } else {
-                            LinearProgressIndicator()
+                        ) ?: 0L
+                        val progress = if (packTotal > 0L) packDone.toFloat() / packTotal.toFloat() else 0f
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = packName,
+                                color = Color.White,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .let { base ->
+                                        if (pack != null) {
+                                            base.clickable {
+                                                packManager.setActivePackId(pack.id)
+                                                applyStylePreserveCamera(mapRef, mapStyleJson(tilePort), lastCamera)
+                                            }
+                                        } else {
+                                            base
+                                        }
+                                    }
+                            )
+                            Text(
+                                text = if (pack != null) {
+                                    formatSize(PackFiles.packFile(context, pack.id).length())
+                                } else {
+                                    "Pending"
+                                },
+                                color = Color.White
+                            )
+                            if (isActive) {
+                                TextButton(onClick = {
+                                    WorkManager.getInstance(context).cancelAllWorkByTag(PackScheduler.packTag(packId))
+                                }) { Text("Cancel") }
+                            } else if (pack != null) {
+                                TextButton(onClick = { deleteTarget = pack.id }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.White)
+                                }
+                            }
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Button(onClick = { WorkManager.getInstance(context).cancelWorkById(info.id) }) {
-                            Text("Cancel $packId")
+                        if (isActive) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            if (packTotal > 0L) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    LinearProgressIndicator(
+                                        progress = progress,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(text = "$packDone/$packTotal", color = Color.White)
+                                }
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    LinearProgressIndicator(modifier = Modifier.weight(1f))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(text = "Preparing...", color = Color.White)
+                                }
+                            }
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
                 }
             }
@@ -498,8 +488,6 @@ private fun MapScreen(tilePort: Int, packManager: PackManager) {
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(text = "Selection: $selectionStatus")
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(text = "Download: $downloadStatus")
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = {
@@ -541,7 +529,6 @@ private fun MapScreen(tilePort: Int, packManager: PackManager) {
                             maxZ = maxOsZoom.toInt(),
                             apiKey = ApiConfig.osApiKey(context)
                         )
-                        downloadStatus = "Queued ($id)"
                         showAddDialog = false
                         showMenu = true
                         packList = PackRegistry.list(context)

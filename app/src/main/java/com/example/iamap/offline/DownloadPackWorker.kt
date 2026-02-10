@@ -1,6 +1,12 @@
 package com.example.iamap.offline
 
 import android.content.Context
+import android.content.pm.ServiceInfo
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.work.ForegroundInfo
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import okhttp3.OkHttpClient
@@ -22,6 +28,7 @@ class DownloadPackWorker(
         if (apiKey == "REPLACE_ME") return Result.failure(failure("Missing OS API key"))
 
         return try {
+            setForeground(createForegroundInfo(packId, packName, 0, 0))
             val bbox = BBox.parse(bboxRaw)
             val tempFile = PackFiles.tempPackFile(applicationContext, packId)
             val finalFile = PackFiles.packFile(applicationContext, packId)
@@ -50,6 +57,7 @@ class DownloadPackWorker(
             var totalReprojectMs = 0L
             val progressStep = 1L
             setProgress(progress("Starting", doneTiles, totalTiles, 0, 0, 0, 0, false))
+            setForeground(createForegroundInfo(packId, packName, doneTiles, totalTiles))
 
             var inTransaction = false
             store.beginTransaction()
@@ -87,11 +95,13 @@ class DownloadPackWorker(
                                         sourceCache.lastHit
                                     )
                                 )
+                                setForeground(createForegroundInfo(packId, packName, doneTiles, totalTiles))
                             }
                         }
                     }
                 }
                 setProgress(progress("Finalizing", doneTiles, totalTiles, totalDownloadMs, totalReprojectMs, 0, 0, false))
+                setForeground(createForegroundInfo(packId, packName, doneTiles, totalTiles))
                 store.setMetadata("name", packName)
                 store.setMetadata("bounds", "${bbox.minLon},${bbox.minLat},${bbox.maxLon},${bbox.maxLat}")
                 store.setMetadata("minzoom", wmMin.toString())
@@ -131,6 +141,7 @@ class DownloadPackWorker(
     }
 
     companion object {
+        private const val NOTIF_CHANNEL_ID = "iamap_downloads"
         const val KEY_PACK_ID = "pack_id"
         const val KEY_MIN_Z = "min_z"
         const val KEY_MAX_Z = "max_z"
@@ -183,6 +194,42 @@ class DownloadPackWorker(
             .putLong(KEY_RESULT_DL_MS, dlMs)
             .putLong(KEY_RESULT_RP_MS, rpMs)
             .build()
+
+    private fun createForegroundInfo(packId: String, name: String, done: Long, total: Long): ForegroundInfo {
+        val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                NOTIF_CHANNEL_ID,
+                "Pack downloads",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            manager.createNotificationChannel(channel)
+        }
+
+        val progress = if (total > 0L) ((done * 100) / total).toInt() else 0
+        val title = "Downloading: $name"
+        val text = if (total > 0L) "$done/$total ($progress%)" else "Preparing..."
+
+        val notification = NotificationCompat.Builder(applicationContext, NOTIF_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setProgress(100, progress, total == 0L)
+            .build()
+
+        val type = if (Build.VERSION.SDK_INT >= 29) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        } else {
+            0
+        }
+        return ForegroundInfo(notificationIdForPack(packId), notification, type)
+    }
+
+    private fun notificationIdForPack(packId: String): Int {
+        return 1000 + (packId.hashCode() and 0x7fffffff) % 1000
+    }
 }
 
 object PackFiles {
